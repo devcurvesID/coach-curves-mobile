@@ -1,149 +1,317 @@
 import ContainerPage from "@/components/ui/container-page";
-import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
+import {
+  getSalesNotificationEvent,
+  resolveNotificationDestination,
+  SALES_NOTIFICATION_CONFIG,
+} from "@/utils/notification-navigation";
+import { Ionicons } from "@expo/vector-icons";
+import * as Notifications from "expo-notifications";
+import { type Href, router, useFocusEffect } from "expo-router";
 import React from "react";
 import {
-  ScrollView,
+  ActivityIndicator,
+  FlatList,
+  Image,
+  Platform,
+  Pressable,
+  RefreshControl,
   Text,
   TextInput,
-  TouchableOpacity,
   View,
 } from "react-native";
-const notifications = [
-  {
-    id: "2",
-    title: "Welcome To Curves",
-    message: "Selamat datang di Curves Indonesia.",
-    date: "Kemarin",
-    unread: false,
-    type: "general",
-  },
-  {
-    id: "1",
-    title: "Membership Renewal",
-    message: "Masa aktif member Anda akan berakhir 5 hari lagi.",
-    date: "2 menit yang lalu",
-    unread: true,
-    type: "membership",
-  },
 
-  {
-    id: "3",
-    title: "New Workout Program",
-    message: "Program latihan baru tersedia untuk Anda.",
-    date: "2 hari lalu",
-    unread: false,
-    type: "workout",
-  },
+type NotificationFilter = "all" | "unread" | "sales";
+
+const FILTERS: Array<{ value: NotificationFilter; label: string }> = [
+  { value: "all", label: "Semua" },
+  { value: "unread", label: "Belum Dibaca" },
+  { value: "sales", label: "Transaksi" },
 ];
+
+const formatNotificationDate = (value: number): string => {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Waktu tidak tersedia";
+  return new Intl.DateTimeFormat("id-ID", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(date);
+};
+
+const getNotificationData = (
+  notification: Notifications.Notification,
+): Record<string, unknown> =>
+  notification.request.content.data as Record<string, unknown>;
+
+const mergeNotification = (
+  current: Notifications.Notification[],
+  incoming: Notifications.Notification,
+): Notifications.Notification[] => [
+  incoming,
+  ...current.filter(
+    (item) => item.request.identifier !== incoming.request.identifier,
+  ),
+];
+
 export default function NotificationScreen() {
-  return (
-    <>
-      <ContainerPage titleHeader="Notification" titleContent="Notification">
-        <View
-          className="bg-white rounded-3xl px-4 py-4 flex-row items-center"
-          style={{
-            shadowColor: "#6F3FA0",
-            shadowOpacity: 0.08,
-            shadowRadius: 15,
-            elevation: 4,
-          }}
-        >
-          <Ionicons name="search-outline" size={22} color="#9CA3AF" />
+  const [notifications, setNotifications] = React.useState<
+    Notifications.Notification[]
+  >([]);
+  const [readIds, setReadIds] = React.useState<Set<string>>(new Set());
+  const [search, setSearch] = React.useState("");
+  const [filter, setFilter] = React.useState<NotificationFilter>("all");
+  const [isLoading, setIsLoading] = React.useState(true);
+  const [isRefreshing, setIsRefreshing] = React.useState(false);
 
-          <TextInput
-            placeholder="Search notifications..."
-            className="flex-1 ml-3 text-base"
-          />
-        </View>
+  const loadNotifications = React.useCallback(async (refresh = false) => {
+    if (Platform.OS === "web") {
+      setNotifications([]);
+      setIsLoading(false);
+      return;
+    }
+    refresh ? setIsRefreshing(true) : setIsLoading(true);
+    try {
+      const presented = await Notifications.getPresentedNotificationsAsync();
+      setNotifications(
+        [...presented].sort((first, second) => second.date - first.date),
+      );
+    } catch {
+      setNotifications([]);
+    } finally {
+      setIsLoading(false);
+      setIsRefreshing(false);
+    }
+  }, []);
 
-        <View className="flex-row mt-4 mb-4">
-          <TouchableOpacity
-            className="bg-[#6F3FA0] px-4 py-2 rounded-full mr-2"
-          >
-            <Text className="text-white font-semibold">All</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity className="bg-white px-4 py-2 rounded-full mr-2">
-            <Text className="text-gray-600">Unread</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity className="bg-white px-4 py-2 rounded-full">
-            <Text className="text-gray-600">Promotion</Text>
-          </TouchableOpacity>
-        </View>
-
-        <ScrollView
-          contentContainerStyle={{
-            flexGrow: 1,
-          }}
-          keyboardShouldPersistTaps="handled"
-          contentContainerClassName="px-2 pt-5 pb-32"
-          showsVerticalScrollIndicator={false}
-        >
-          {notifications.map((item, index) => {
-            return <NotificationCard item={item} />;
-          })}
-        </ScrollView>
-      </ContainerPage>
-    </>
+  useFocusEffect(
+    React.useCallback(() => {
+      void loadNotifications();
+    }, [loadNotifications]),
   );
-}
 
-function NotificationCard({ item }: any) {
-  const renderIcon = () => {
-    switch (item.type) {
-      case "membership":
-        return <Ionicons name="card-outline" size={24} color="#6F3FA0" />;
+  React.useEffect(() => {
+    if (Platform.OS === "web") return;
+    const subscription = Notifications.addNotificationReceivedListener(
+      (notification) => {
+        setNotifications((current) => mergeNotification(current, notification));
+      },
+    );
+    return () => subscription.remove();
+  }, []);
 
-      case "workout":
-        return (
-          <MaterialCommunityIcons name="dumbbell" size={24} color="#6F3FA0" />
-        );
+  const filteredNotifications = React.useMemo(() => {
+    const keyword = search.trim().toLowerCase();
+    return notifications.filter((notification) => {
+      const id = notification.request.identifier;
+      const content = notification.request.content;
+      const data = getNotificationData(notification);
+      const isSales = Boolean(getSalesNotificationEvent(data));
+      const matchesFilter =
+        filter === "all" ||
+        (filter === "unread" && !readIds.has(id)) ||
+        (filter === "sales" && isSales);
+      const matchesSearch =
+        !keyword ||
+        String(content.title ?? "")
+          .toLowerCase()
+          .includes(keyword) ||
+        String(content.body ?? "")
+          .toLowerCase()
+          .includes(keyword);
+      return matchesFilter && matchesSearch;
+    });
+  }, [filter, notifications, readIds, search]);
 
-      case "promotion":
-        return <Ionicons name="gift-outline" size={24} color="#6F3FA0" />;
+  const openNotification = (notification: Notifications.Notification): void => {
+    const id = notification.request.identifier;
+    const data = getNotificationData(notification);
+    setReadIds((current) => new Set(current).add(id));
 
-      default:
-        return (
-          <Ionicons name="notifications-outline" size={24} color="#6F3FA0" />
-        );
+    const destination = resolveNotificationDestination(data);
+    if (destination) {
+      router.push({
+        pathname: destination.route,
+        params: { reportDate: destination.reportDate },
+      });
+      return;
+    }
+    const screen = data.screen;
+    if (typeof screen === "string" && screen.startsWith("/")) {
+      router.push(screen as Href);
     }
   };
 
   return (
-    <TouchableOpacity
-      activeOpacity={0.8}
-      className="bg-white rounded-3xl p-4 mb-3"
-      style={{
-        shadowColor: "#000",
-        shadowOpacity: 0.05,
-        shadowRadius: 10,
-        elevation: 3,
-      }}
+    <ContainerPage
+      titleHeader="Notifikasi"
+      titleContent="Informasi aktivitas terbaru"
     >
-      <View className="flex-row">
-        <View className="w-12 h-12 rounded-full bg-purple-100 items-center justify-center">
-          {renderIcon()}
+      <View className="flex-1 px-2 pt-4">
+        <View className="flex-row items-center rounded-2xl border border-slate-100 bg-white px-4 shadow-sm">
+          <Ionicons name="search-outline" size={21} color="#94A3B8" />
+          <TextInput
+            value={search}
+            onChangeText={setSearch}
+            placeholder="Cari notifikasi..."
+            placeholderTextColor="#94A3B8"
+            className="ml-3 h-12 flex-1 text-slate-800"
+          />
+          {search ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Hapus pencarian"
+              onPress={() => setSearch("")}
+              className="h-9 w-9 items-center justify-center rounded-full bg-slate-100"
+            >
+              <Ionicons name="close" size={18} color="#64748B" />
+            </Pressable>
+          ) : null}
         </View>
 
-        <View className="flex-1 ml-3">
-          <View className="flex-row justify-between items-center">
-            <Text className="font-bold text-base text-gray-800 flex-1">
-              {item.title}
-            </Text>
-
-            {item.unread && (
-              <View className="w-2.5 h-2.5 rounded-full bg-red-500" />
-            )}
-          </View>
-
-          <Text className="text-gray-500 mt-1" numberOfLines={2}>
-            {item.message}
-          </Text>
-
-          <Text className="text-xs text-gray-400 mt-2">{item.date}</Text>
+        <View className="mb-4 mt-3 flex-row">
+          {FILTERS.map((item) => {
+            const isActive = filter === item.value;
+            return (
+              <Pressable
+                key={item.value}
+                accessibilityRole="button"
+                onPress={() => setFilter(item.value)}
+                className={`mr-2 rounded-full px-4 py-2 ${
+                  isActive ? "bg-purple-700" : "bg-slate-100"
+                }`}
+              >
+                <Text
+                  className={`text-xs font-bold ${
+                    isActive ? "text-white" : "text-slate-600"
+                  }`}
+                >
+                  {item.label}
+                </Text>
+              </Pressable>
+            );
+          })}
         </View>
+
+        <FlatList
+          data={filteredNotifications}
+          keyExtractor={(item) => item.request.identifier}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          contentContainerClassName="pb-32"
+          refreshControl={
+            <RefreshControl
+              refreshing={isRefreshing}
+              onRefresh={() => void loadNotifications(true)}
+              colors={["#6F3FA0"]}
+              tintColor="#6F3FA0"
+            />
+          }
+          renderItem={({ item }) => {
+            const id = item.request.identifier;
+            const data = getNotificationData(item);
+            const event = getSalesNotificationEvent(data);
+            const eventConfig = event ? SALES_NOTIFICATION_CONFIG[event] : null;
+            const isUnread = !readIds.has(id);
+            const canOpen = Boolean(
+              eventConfig ||
+              (typeof data.screen === "string" && data.screen.startsWith("/")),
+            );
+
+            return (
+              <Pressable
+                accessibilityRole={canOpen ? "button" : undefined}
+                accessibilityLabel={`Buka notifikasi ${item.request.content.title ?? "Curves"}`}
+                disabled={!canOpen}
+                onPress={() => openNotification(item)}
+                className={`mb-3 rounded-3xl border p-4 shadow-sm active:bg-purple-50 ${
+                  isUnread
+                    ? "border-purple-100 bg-purple-50"
+                    : "border-slate-100 bg-white"
+                }`}
+              >
+                <View className="flex-row items-start">
+                  <View className="h-14 w-14 items-center justify-center overflow-hidden rounded-2xl bg-white">
+                    <Image
+                      source={require("../../../assets/images/icon.png")}
+                      className="h-12 w-12 rounded-xl"
+                      resizeMode="contain"
+                    />
+                  </View>
+                  <View className="ml-3 flex-1">
+                    <View className="flex-row items-start">
+                      <Text
+                        className="flex-1 text-base font-black text-slate-900"
+                        numberOfLines={2}
+                      >
+                        {item.request.content.title ||
+                          eventConfig?.title ||
+                          "Notifikasi Curves"}
+                      </Text>
+                      {isUnread ? (
+                        <View className="ml-2 mt-1 h-2.5 w-2.5 rounded-full bg-red-500" />
+                      ) : null}
+                    </View>
+                    <Text
+                      className="mt-1 text-sm leading-5 text-slate-500"
+                      numberOfLines={3}
+                    >
+                      {item.request.content.body ||
+                        eventConfig?.fallbackBody ||
+                        "Ada informasi terbaru untuk Anda."}
+                    </Text>
+                    <View className="mt-3 flex-row items-center">
+                      <Ionicons name="time-outline" size={13} color="#94A3B8" />
+                      <Text className="ml-1 text-[11px] text-slate-400">
+                        {formatNotificationDate(item.date)}
+                      </Text>
+                      {canOpen ? (
+                        <View className="ml-auto flex-row items-center">
+                          <Text className="text-[11px] font-bold text-purple-700">
+                            Lihat detail
+                          </Text>
+                          <Ionicons
+                            name="chevron-forward"
+                            size={14}
+                            color="#6F3FA0"
+                          />
+                        </View>
+                      ) : null}
+                    </View>
+                  </View>
+                </View>
+              </Pressable>
+            );
+          }}
+          ListEmptyComponent={
+            isLoading ? (
+              <View className="items-center py-20">
+                <ActivityIndicator size="large" color="#6F3FA0" />
+                <Text className="mt-3 text-sm text-slate-500">
+                  Memuat notifikasi...
+                </Text>
+              </View>
+            ) : (
+              <View className="items-center rounded-3xl border border-dashed border-purple-200 bg-purple-50 px-6 py-14">
+                <View className="h-20 w-20 items-center justify-center rounded-full bg-white">
+                  <Ionicons
+                    name="notifications-off-outline"
+                    size={38}
+                    color="#6F3FA0"
+                  />
+                </View>
+                <Text className="mt-5 text-center text-xl font-black text-slate-800">
+                  Belum ada notifikasi
+                </Text>
+                <Text className="mt-2 text-center text-sm leading-6 text-slate-500">
+                  Informasi transaksi terbaru akan muncul di halaman ini.
+                </Text>
+              </View>
+            )
+          }
+        />
       </View>
-    </TouchableOpacity>
+    </ContainerPage>
   );
 }

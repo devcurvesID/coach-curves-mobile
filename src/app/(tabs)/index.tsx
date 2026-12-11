@@ -1,5 +1,6 @@
 import { InfoMemberCard } from "@/components/profile/info-member";
 import Text from "@/components/ui/text";
+import { HomeVotingCard } from "@/components/voting/home-voting-card";
 import { useAuth } from "@/context/auth";
 import { formatDate } from "@/helpers/dates";
 import { useClubDashboard } from "@/hooks/useClubs";
@@ -454,6 +455,7 @@ export default function DashboardScreen() {
           <InfoMemberCard />
         </View>
       </ScrollView>
+      <HomeVotingCard />
     </SafeAreaView>
   );
 }

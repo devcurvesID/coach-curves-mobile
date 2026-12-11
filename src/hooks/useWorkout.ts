@@ -2,6 +2,11 @@ import { useAuth } from "@/context/auth";
 import { api } from "@/lib/axios";
 import { scheduleLocalNotificationAsync } from "@/services/push-notification";
 import { socket } from "@/services/socket";
+import {
+  getNotificationReportDate,
+  isSalesNotificationEvent,
+  SALES_NOTIFICATION_CONFIG,
+} from "@/utils/notification-navigation";
 import type {
   WorkoutByUserParams,
   WorkoutHistoryParams,
@@ -193,14 +198,34 @@ export const useNotificationTest = () => {
     if (!user) return;
     socket.emit("user-curves", `${user._id}_${user.source_id}`);
     const handleNotification = async (payload: any, eventName: string) => {
+      const payloadData =
+        payload?.data && typeof payload.data === "object" ? payload.data : {};
+      const eventConfig = isSalesNotificationEvent(eventName)
+        ? SALES_NOTIFICATION_CONFIG[eventName]
+        : null;
+      const reportDate = getNotificationReportDate({
+        ...(payload && typeof payload === "object" ? payload : {}),
+        data: payloadData,
+      });
+
       await scheduleLocalNotificationAsync({
-        title: String(payload?.title ?? "Notifikasi Curves"),
-        body: String(payload?.body ?? "Ada informasi terbaru untuk Anda."),
+        title: String(
+          payload?.title ?? eventConfig?.title ?? "Notifikasi Curves",
+        ),
+        body: String(
+          payload?.body ??
+            eventConfig?.fallbackBody ??
+            "Ada informasi terbaru untuk Anda.",
+        ),
         data: {
-          ...(payload?.data && typeof payload.data === "object"
-            ? payload.data
-            : {}),
+          ...payloadData,
           type: eventName,
+          ...(eventConfig
+            ? {
+                screen: eventConfig.route,
+                reportDate,
+              }
+            : {}),
         },
       });
 
@@ -225,6 +250,13 @@ export const useNotificationTest = () => {
           console.log("Message From Coach");
           break;
 
+        case "sales-konversi-promo":
+        case "sales-loker":
+        case "sales-renewal":
+        case "sales-konversi-regular":
+          console.log(`Sales Notification: ${eventName}`);
+          break;
+
         default:
           console.log(`Unknown Notification: ${eventName}`);
       }
@@ -237,6 +269,10 @@ export const useNotificationTest = () => {
       "payment-bill",
       "member-payment",
       "weigh-measure",
+      "sales-konversi-promo",
+      "sales-loker",
+      "sales-renewal",
+      "sales-konversi-regular",
     ];
 
     const listeners = events.map((eventName) => {

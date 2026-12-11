@@ -28,6 +28,8 @@ const VerificationOTPScreen = () => {
     codeverification,
     isLoading: isAuthLoading,
   } = useAuth();
+  console.log("codeverification", codeverification);
+
   const [otp, setOtp] = useState<string[]>(EMPTY_OTP);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const inputs = useRef<Array<TextInput | null>>([]);
@@ -175,9 +177,7 @@ const VerificationOTPScreen = () => {
               </Text>
             </View>
           ) : (
-            <Text className="text-lg font-semibold text-white">
-              Verifikasi
-            </Text>
+            <Text className="text-lg font-semibold text-white">Verifikasi</Text>
           )}
         </Pressable>
 

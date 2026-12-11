@@ -1,13 +1,10 @@
 import { LoadingView } from "@/components/ui/loading";
 import { useAuth } from "@/context/auth";
-import { useNotificationTest } from "@/hooks/useWorkout";
 import { COLORS } from "@/themes/colors";
 import { FontAwesome5, Ionicons } from "@expo/vector-icons";
 import { Redirect, Tabs, useRouter } from "expo-router";
 
 const TabsLayout = () => {
-  useNotificationTest();
-
   const { user, isLoading } = useAuth();
   console.log("useruser", user);
 
